@@ -1,0 +1,15 @@
+{
+  "name": "skill-1-create-claude-projects",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Create claude.ai Projects by name from Claude Code: \"create project b, c, xyz\".",
+  "scripts": {
+    "create": "node scripts/create-projects.mjs",
+    "browser": "playwright install chromium"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "playwright": "1.49.1"
+  }
+}

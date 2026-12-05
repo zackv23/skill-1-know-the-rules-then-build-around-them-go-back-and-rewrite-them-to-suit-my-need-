@@ -1,0 +1,42 @@
+name: Create claude.ai projects
+
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: 'Project names, comma separated (e.g. "project b, project c")'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: create-projects
+  cancel-in-progress: false
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Create projects
+        env:
+          CLAUDE_LOGIN: ${{ secrets.CLAUDE_LOGIN }}
+          NAMES: ${{ inputs.names }}
+        run: |
+          if [ -z "$CLAUDE_LOGIN" ]; then echo "::error::The CLAUDE_LOGIN secret is missing. See README."; exit 1; fi
+          LOGIN_FILE="$RUNNER_TEMP/claude-login.json"
+          umask 077
+          printf '%s' "$CLAUDE_LOGIN" > "$LOGIN_FILE"
+          trap 'rm -f "$LOGIN_FILE"' EXIT
+          IFS=',' read -ra LIST <<< "$NAMES"
+          ARGS=()
+          for n in "${LIST[@]}"; do n="$(echo "$n" | xargs)"; [ -n "$n" ] && ARGS+=("$n"); done
+          SKILL1_STORAGE_STATE="$LOGIN_FILE" node scripts/create-projects.mjs "${ARGS[@]}" | tee result.txt
+          grep '^SKILL1_RESULT' result.txt >> "$GITHUB_STEP_SUMMARY" || true

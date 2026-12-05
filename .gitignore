@@ -1,3 +1,4 @@
 node_modules/
 runs/
 .skill1-profile/
+claude-login.json
