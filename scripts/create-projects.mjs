@@ -13,6 +13,9 @@
 //   SKILL1_BASE_URL  site to drive (default https://claude.ai), used for testing
 //   SKILL1_HEADLESS  "1" to hide the window (only after you've logged in once)
 //   SKILL1_ALLOW_DUPLICATES  "1" to create a project even if the name exists
+//   SKILL1_STORAGE_STATE     path to a saved login (from scripts/save-login.mjs).
+//                            Cloud mode: no window, no waiting for a login. Used
+//                            by the GitHub Actions workflow.
 
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -21,7 +24,8 @@ import path from 'node:path';
 
 const BASE = (process.env.SKILL1_BASE_URL || 'https://claude.ai').replace(/\/$/, '');
 const PROFILE = process.env.SKILL1_PROFILE || path.join(os.homedir(), '.skill1-claude-profile');
-const HEADLESS = process.env.SKILL1_HEADLESS === '1';
+const STORAGE_STATE = process.env.SKILL1_STORAGE_STATE || '';
+const HEADLESS = process.env.SKILL1_HEADLESS === '1' || Boolean(STORAGE_STATE);
 const ALLOW_DUPES = process.env.SKILL1_ALLOW_DUPLICATES === '1';
 const LOGIN_WAIT_MS = 5 * 60 * 1000;
 const RUNS_DIR = path.resolve('runs');
@@ -35,6 +39,12 @@ if (names.length === 0) {
 const log = (msg) => console.log(`[skill1] ${msg}`);
 
 async function launch() {
+  if (STORAGE_STATE) {
+    const browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ storageState: STORAGE_STATE });
+    context.on('close', () => browser.close().catch(() => {}));
+    return context;
+  }
   const opts = { headless: HEADLESS, viewport: null };
   // Prefer the real Chrome if it's installed; fall back to Playwright's Chromium.
   try {
@@ -50,6 +60,9 @@ async function ensureLoggedIn(page) {
   await page.goto(`${BASE}/projects`, { waitUntil: 'domcontentloaded' });
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
   if (!onLoginPage(page.url())) return;
+  if (STORAGE_STATE) {
+    throw new Error('LOGIN_EXPIRED: the stored claude.ai login no longer works. Run scripts/save-login.mjs again and update the CLAUDE_LOGIN secret.');
+  }
   log('Please log in to claude.ai in the browser window that just opened. Waiting up to 5 minutes...');
   await page.waitForURL((u) => !onLoginPage(u.toString()), { timeout: LOGIN_WAIT_MS });
   await page.goto(`${BASE}/projects`, { waitUntil: 'domcontentloaded' });
@@ -111,7 +124,14 @@ const context = await launch();
 const page = context.pages()[0] ?? (await context.newPage());
 
 try {
-  await ensureLoggedIn(page);
+  try {
+    await ensureLoggedIn(page);
+  } catch (err) {
+    log(`FAILED   ${err.message.split('\n')[0]}`);
+    console.log(`SKILL1_RESULT ${JSON.stringify(names.map((name) => ({ name, status: 'failed', error: 'not logged in' })))}`);
+    await context.close();
+    process.exit(1);
+  }
   for (const name of names) {
     try {
       if (!ALLOW_DUPES && (await projectExists(page, name))) {
